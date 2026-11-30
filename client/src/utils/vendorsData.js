@@ -456,6 +456,7 @@ export const VENDOR_LIST = [
   {
     name: "Emerald Carpets, Inc.",
     address: `
+      Emerald Carpets, Inc.
       2860 N Dug Gap Rd SW.
       Dalton, GA 30720-4946 
       (800) 235-9902  
