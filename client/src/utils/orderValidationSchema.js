@@ -74,5 +74,23 @@ export const IMPORT_OPTION_SCHEMA = yup.object({
     }),
 })
 
+export const ADD_VENDOR_SCHEMA = yup.object({
+  name: yup.string().required('Name is required').min(2),
+  address: yup.string().required('Address is required').min(5),
+  discount: yup
+    .number()
+    .typeError('Discount must be a number')
+    .required('Discount is required')
+    .min(0)
+    .max(100),
+  code: yup
+    .string()
+    .required('Code is required')
+    .matches(/^[a-zA-Z0-9_-]+$/, 'Code must be alphanumeric'),
+  shipInfo: yup.string().required('Ship info is required'),
+  shipInfoDescription: yup.string(),
+  email: yup.string().required('At least one email is required'),
+})
+
 // .test('is-decimal','Vendor Price must have maximum 2 digits after the decimal point',value => (value === undefined || value === null || /^\d+(\.\d{1,2})?$/.test(value.toString())))),
 // .matches(/^\d+(\.\d{1,2})?$/)

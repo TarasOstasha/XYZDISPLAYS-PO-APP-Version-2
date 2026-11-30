@@ -1,0 +1,127 @@
+$base-error: coral;
+$base-success: aquamarine;
+
+.error {
+  margin-top: 12px;
+  color: red;
+}
+
+.success {
+  margin-top: 12px;
+  color: green;
+}
+
+.vendorWrapper {
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 120px 16px 80px;
+}
+
+h1 {
+  text-align: center;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.fileLabel {
+  display: block;
+  margin-bottom: 12px;
+}
+
+.fileInfo {
+  margin-bottom: 12px;
+}
+
+.fieldsSection {
+  margin-top: 40px;
+  padding-top: 24px;
+  border-top: 1px solid #ddd;
+
+  h2 {
+    margin: 0 0 12px;
+    font-size: 1.15rem;
+  }
+}
+
+.fieldsTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+
+  th,
+  td {
+    border: 1px solid #ddd;
+    padding: 8px 10px;
+    text-align: left;
+    vertical-align: top;
+  }
+
+  th {
+    background: #f5f5f5;
+    font-weight: 600;
+  }
+
+  code {
+    font-family: Consolas, Monaco, monospace;
+    font-size: 0.85rem;
+  }
+}
+
+.example {
+  margin-top: 12px;
+  font-size: 0.9rem;
+  color: #444;
+
+  code {
+    font-family: Consolas, Monaco, monospace;
+    font-size: 0.85rem;
+    background: #f5f5f5;
+    padding: 2px 6px;
+  }
+}
+
+.formGrid {
+  display: grid;
+  gap: 12px;
+}
+
+.formField {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+
+  label {
+    font-weight: 600;
+    font-size: 0.9rem;
+  }
+
+  input,
+  textarea {
+    width: 100%;
+    padding: 8px 10px;
+    border: 1px solid #ccc;
+    border-radius: 4px;
+    font-size: 0.9rem;
+  }
+
+  textarea {
+    min-height: 88px;
+    resize: vertical;
+  }
+}
+
+.fieldError {
+  color: red;
+  font-size: 0.8rem;
+}
+
+.hint {
+  font-size: 0.8rem;
+  color: #666;
+}

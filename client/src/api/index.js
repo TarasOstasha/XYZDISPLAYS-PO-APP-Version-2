@@ -88,6 +88,12 @@ export const exportOptionsCsv = () =>
 // for future
 export const getOptionById = (id) => axiosInstance.get(`/option${id}`);
 
+export const saveVendorsFile = (vendors) =>
+  axiosInstance.post('/vendor/save-vendors-file', vendors);
+
+export const exportVendorsCsv = () =>
+  axiosInstance.get('/vendor', { responseType: 'blob' });
+
 /**
  * Ask the local Outlook helper to open a draft.
  * Requires outlook-helper running on the user's PC.

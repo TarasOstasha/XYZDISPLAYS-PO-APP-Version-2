@@ -109,14 +109,14 @@ function Footer() {
           </li>
         ))}
       </ul>
-      <ul className={`${styles.linkList} `}>
+      {/* <ul className={`${styles.linkList} `}> */}
+        
         {/* Add a link to the /updateFolder page */}
-        <li className={styles.vendorLink}>
+        {/* <li className={styles.vendorLink}>
           <Link to="/updateFolder" className={styles.updateFolderLink}>
-            {/* Update Build Folder */}
             Update APP
           </Link>
-        </li>
+        </li> */}
         {/* <li className={styles.vendorLink}>
           <Link
             to="/updateServer"
@@ -131,6 +131,18 @@ function Footer() {
             Update BackEnd
           </Link>
         </li> */}
+      {/* </ul> */}
+      <ul className={`${styles.linkList2} `}>
+       
+        <Link to="/vendor" className={styles.vendorLink}>
+          Vendors
+        </Link>
+    
+      
+        <Link to="/option" className={styles.vendorLink}>
+          Options
+        </Link>
+      
       </ul>
     </div>
   )
