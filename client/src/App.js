@@ -3,6 +3,7 @@ import './App.css';
 import Home from './pages/Home';
 import Auth from './pages/Auth';
 import AddOption from './pages/AddOption';
+import Vendor from './pages/Vendor';
 import UpdateFolder from './pages/UpdateFolderButton';
 import React, { useEffect, useState } from 'react';
 import GuardedRoute from './pages/Auth/GuardedRoute';
@@ -67,6 +68,7 @@ function App() {
       <Switch>
         <GuardedRoute exact path="/" component={Home} isAuthenticated={isLoggedIn} />
         <GuardedRoute exact path="/option" component={AddOption} isAuthenticated={isLoggedIn} />
+        <GuardedRoute exact path="/vendor" component={Vendor} isAuthenticated={isLoggedIn} />
         <Route exact path="/auth">
           {isLoggedIn ? <Redirect to="/" /> : <Auth onSubmit={onSubmit} loginError={loginError} />}
         </Route>
