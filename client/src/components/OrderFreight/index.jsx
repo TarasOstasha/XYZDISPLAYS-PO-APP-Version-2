@@ -13,7 +13,6 @@ import { ALERTS } from '../../utils/alerts';
 // import { yellow, descriptionWidth, attension } from '../../stylesConstants'
 import OrderFreightForm from '../OrderFreightForm';
 import AddProductPopUp from '../AddProductPopUp';
-import MismatchedPricesModal from './MismatchedPricesModal';
 import { OPTION_DATA } from '../../utils/optionsData';
 import ProductSplitPopup from '../SplitProductPopup/SplitProductPopup';
 
@@ -24,9 +23,11 @@ function OrderFreight() {
       : 'https://xyzdisplays-po-app-version-2-1.onrender.com';
 
   let discountRenderFlag = false;
-  const [mismatchedPrices, setMismatchedPrices] = useState([]);
-  const [showModal, setShowModal] = useState(false);
-  const handleClose = () => setShowModal(false);
+  const [modifiedOptionsProducts, setModifiedOptionsProducts] = useState([]);
+  const [showModifiedOptionsModal, setShowModifiedOptionsModal] =
+    useState(false);
+  const handleCloseModifiedOptionsModal = () =>
+    setShowModifiedOptionsModal(false);
 
   const [orderId, setOrderId] = useState('');
 
@@ -257,8 +258,45 @@ function OrderFreight() {
 
     const orderUrl = `${API_BASE_URL}/api/orders/${orderId}`;
 
+    const fieldValue = (item, key) => {
+      const raw = item?.[key];
+      return Array.isArray(raw) ? raw[0] : raw;
+    };
+
+    const collectClaimedOptionIds = (item) => {
+      const ids = new Set();
+      (item?.OrderDetails_Options || []).forEach((o) => {
+        const id = o?.OptionID?.[0];
+        if (id != null && String(id).trim() !== '') {
+          ids.add(String(id).trim());
+        }
+      });
+      const single = fieldValue(item, 'OptionID');
+      if (single != null && String(single).trim() !== '') {
+        ids.add(String(single).trim());
+      }
+      const many = fieldValue(item, 'OptionIDs');
+      if (many != null && String(many).trim() !== '') {
+        String(many)
+          .split(/[,;]+/)
+          .map((p) => p.trim())
+          .filter(Boolean)
+          .forEach((id) => ids.add(id));
+      }
+      return [...ids];
+    };
+
+    const hasOptionsTextSignal = (item) => {
+      const text = String(fieldValue(item, 'Options') ?? '').trim();
+      if (!text) return false;
+      return /\[[^\]]+\]/.test(text) || text.includes(':');
+    };
+
     const fetchOrderData = async (orderUrl) => {
       try {
+        setModifiedOptionsProducts([]);
+        setShowModifiedOptionsModal(false);
+
         const orderResponse = await axios.get(orderUrl);
         const {
           xmldata: { Orders },
@@ -338,6 +376,36 @@ function OrderFreight() {
             }) ?? [];
 
           console.log(productOption, '&&&productOption&&&');
+
+          // Warn sales when Volusion shows option signals but the app could not
+          // expand OrderDetails_Options into PO lines (common after admin edits).
+          const modifiedOptionLines = (Orders?.[0]?.OrderDetails || [])
+            .map((item) => {
+              const productCode =
+                String(fieldValue(item, 'ProductCode') || '').trim() ||
+                'UnknownCode';
+              const structuredIds =
+                item?.OrderDetails_Options?.map((o) => o?.OptionID?.[0]).filter(
+                  (id) => id != null && String(id).trim() !== '',
+                ) ?? [];
+              const mappedCount = structuredIds.filter((id) =>
+                OPTION_DATA.find((o) => o.id === parseInt(String(id), 10)),
+              ).length;
+              const claimedIds = collectClaimedOptionIds(item);
+              const optionsTextPresent = hasOptionsTextSignal(item);
+              const needsManualCheck =
+                mappedCount === 0 &&
+                (optionsTextPresent || claimedIds.length > 0);
+
+              return needsManualCheck ? productCode : null;
+            })
+            .filter(Boolean);
+          const uniqueModifiedOptionLines = [...new Set(modifiedOptionLines)];
+          if (uniqueModifiedOptionLines.length > 0) {
+            setModifiedOptionsProducts(uniqueModifiedOptionLines);
+            setShowModifiedOptionsModal(true);
+          }
+
           //
           //console.log(productOption, '***productOption***')
           if (Array.isArray(productOption) && productOption.length > 0) {
@@ -746,16 +814,22 @@ function OrderFreight() {
           console.log('No Products found in response');
           return null;
         }
-        // Compare product prices
+        // Compare product prices — price diffs often mean options were edited
+        // in Volusion admin without usable OrderDetails_Options for the app.
         const mismatchedPrices = compareProductPrices(
           Products,
           orderProductDetails,
         );
         if (mismatchedPrices.length > 0) {
-          mismatchedPrices.forEach((item) => {
-            setMismatchedPrices(mismatchedPrices);
-            setShowModal(true);
-          });
+          const mismatchedCodes = mismatchedPrices
+            .map((item) => String(item.productCode || '').trim())
+            .filter(Boolean);
+          if (mismatchedCodes.length > 0) {
+            setModifiedOptionsProducts((prev) => [
+              ...new Set([...prev, ...mismatchedCodes]),
+            ]);
+            setShowModifiedOptionsModal(true);
+          }
         } else {
           console.log('All product prices match.');
         }
@@ -1527,33 +1601,31 @@ function OrderFreight() {
       </Modal>
 
       <Modal
-        show={showModal}
-        onHide={handleClose}
+        show={showModifiedOptionsModal}
+        onHide={handleCloseModifiedOptionsModal}
         dialogClassName={`${styles.modalBottom} ${styles.modalWarning}`}
       >
         <Modal.Header closeButton className={styles.modalHeader}>
           <Modal.Title className={styles.modalTitle}>
-            Mismatched Prices
+            Check Options
           </Modal.Title>
         </Modal.Header>
         <Modal.Body className={styles.modalBody}>
-          {mismatchedPrices.length > 0 ? (
-            mismatchedPrices.map((item, index) => (
-              <p key={index}>
-                Possible added option! Double check manually! <br />{' '}
-                ProductCode: {item.productCode}
-              </p>
-            ))
-          ) : (
-            <p>All product prices match.</p>
-          )}
+          <p>
+            The original order may have been modified in Volusion. Please check
+            options and add any missing products manually.
+          </p>
+          {modifiedOptionsProducts.map((productCode) => (
+            <p key={productCode}>ProductCode: {productCode}</p>
+          ))}
         </Modal.Body>
         <Modal.Footer className={styles.modalFooter}>
-          <Button variant="secondary" onClick={handleClose}>
+          <Button variant="secondary" onClick={handleCloseModifiedOptionsModal}>
             Close
           </Button>
         </Modal.Footer>
       </Modal>
+
     </div>
   );
 }

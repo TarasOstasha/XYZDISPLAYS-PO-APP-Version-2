@@ -16,7 +16,7 @@ import {
 const CSV_FIELD_INFO = {
   name: 'Vendor display name',
   address: 'Full mailing / contact address (use newlines in quoted CSV cells)',
-  discount: 'Discount percent (0–100)',
+  discount: 'Discount percent (0-100)',
   code: 'Short vendor code / product prefix (unique key for updates)',
   shipInfo: 'Default shipping method label',
   shipInfoDescription: 'Extra ship instructions shown on the PO',
