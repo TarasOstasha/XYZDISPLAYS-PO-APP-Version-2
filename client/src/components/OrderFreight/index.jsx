@@ -16,6 +16,126 @@ import AddProductPopUp from '../AddProductPopUp';
 import { OPTION_DATA } from '../../utils/optionsData';
 import ProductSplitPopup from '../SplitProductPopup/SplitProductPopup';
 
+// Pascale catalog vendor price includes one cardboard per case.
+// A hard case replaces that cardboard, so the pe product vendor price drops by $50 per case.
+const HARD_CASE_VENDOR_PARTS = new Set(['42.30.t', '48.25.t']);
+const CARDBOARD_UNIT_COST = 50;
+
+const lineVendorPart = (item) =>
+  String(
+    Array.isArray(item?.Vendor_PartNo)
+      ? item.Vendor_PartNo[0]
+      : item?.Vendor_PartNo || '',
+  )
+    .trim()
+    .toLowerCase();
+
+const lineProductCode = (item) =>
+  String(
+    Array.isArray(item?.ProductCode)
+      ? item.ProductCode[0]
+      : item?.ProductCode || '',
+  )
+    .trim()
+    .toLowerCase();
+
+const lineQty = (item) => {
+  const raw = Array.isArray(item?.Quantity) ? item.Quantity[0] : item?.Quantity;
+  const n = parseInt(String(raw ?? ''), 10);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const isHardCaseLine = (item) => HARD_CASE_VENDOR_PARTS.has(lineVendorPart(item));
+
+const isPeHardwareLine = (item) => {
+  const code = lineProductCode(item);
+  return (
+    code.startsWith('pe') &&
+    !isHardCaseLine(item) &&
+    lineVendorPart(item) !== 'cardboard_box'
+  );
+};
+
+const applyPeHardCaseCardboardDeduction = (lines) => {
+  if (!Array.isArray(lines) || lines.length === 0) return lines;
+
+  // Prefer the option row, which knows the parent product. Ignore a second
+  // fetched line for the same case part so the case count is not doubled.
+  const taggedCases = lines.filter(
+    (line) => isHardCaseLine(line) && String(line.parentProductCode || '').trim(),
+  );
+  const taggedParts = new Set(taggedCases.map(lineVendorPart));
+  const caseLines = [
+    ...taggedCases,
+    ...lines.filter(
+      (line) =>
+        isHardCaseLine(line) &&
+        !String(line.parentProductCode || '').trim() &&
+        !taggedParts.has(lineVendorPart(line)),
+    ),
+  ];
+
+  const casesByParent = {};
+  let unassignedCases = 0;
+  caseLines.forEach((line) => {
+    const cases = lineQty(line);
+    if (cases <= 0) return;
+    const parent = String(line.parentProductCode || '').trim().toLowerCase();
+    if (parent) {
+      casesByParent[parent] = (casesByParent[parent] || 0) + cases;
+    } else {
+      unassignedCases += cases;
+    }
+  });
+
+  const totalCases =
+    Object.values(casesByParent).reduce((sum, n) => sum + n, 0) + unassignedCases;
+  if (totalCases <= 0) return lines;
+
+  const peLines = lines.filter(isPeHardwareLine);
+  if (unassignedCases > 0 && peLines.length === 1) {
+    const only = peLines[0];
+    const original = String(only.OriginalProductCode?.[0] || '')
+      .trim()
+      .toLowerCase();
+    const key = original || lineProductCode(only);
+    casesByParent[key] = (casesByParent[key] || 0) + unassignedCases;
+  }
+
+  const consumed = new Set();
+
+  return lines
+    .filter((line) => lineVendorPart(line) !== 'cardboard_box')
+    .map((line) => {
+      if (!isPeHardwareLine(line)) return line;
+
+      const code = lineProductCode(line);
+      const original = String(line.OriginalProductCode?.[0] || '')
+        .trim()
+        .toLowerCase();
+      const matchKey = casesByParent[code]
+        ? code
+        : original && casesByParent[original]
+          ? original
+          : '';
+      const cases = matchKey ? casesByParent[matchKey] : 0;
+      if (!matchKey || cases <= 0 || consumed.has(matchKey)) return line;
+      consumed.add(matchKey);
+
+      const qty = lineQty(line);
+      const unit = parseFloat(String(line.Vendor_Price?.[0] ?? 0)) || 0;
+      if (qty <= 0) {
+        return { ...line, Vendor_Price: ['0.00'] };
+      }
+      const reduction = CARDBOARD_UNIT_COST * cases;
+      const newUnit = Math.max(0, (unit * qty - reduction) / qty);
+      console.log(
+        `PE hard-case cardboard deduction: ${code} cases=${cases} −$${reduction.toFixed(2)} (${unit} → ${newUnit.toFixed(2)})`,
+      );
+      return { ...line, Vendor_Price: [newUnit.toFixed(2)] };
+    });
+};
+
 function OrderFreight() {
   const API_BASE_URL =
     window.location.hostname === 'localhost'
@@ -368,6 +488,7 @@ function OrderFreight() {
                       (opt.vendorpricediff ?? opt.Vendor_Price ?? 0).toString(),
                     ],
                     discount: [opt.discount ?? 15],
+                    parentProductCode: String(item?.ProductCode?.[0] || '').trim(),
                   };
                 })
                 .filter(Boolean);
@@ -921,9 +1042,13 @@ function OrderFreight() {
         // Option rows without a normal product match stay exactly as built from OPTION_DATA
         return matchingVendor ? { ...order, ...matchingVendor } : order;
       });
-      //console.log(updatedOrderWithVendorCodes, '***updatedOrderWithVendorCodes***');
-      setRerenderOrderList(updatedOrderWithVendorCodes);
-      applyDiscounts(updatedOrderWithVendorCodes);
+      // Hard case replaces included cardboard: -$50 per case on the pe product only.
+      const adjustedOrderWithVendorCodes = applyPeHardCaseCardboardDeduction(
+        updatedOrderWithVendorCodes,
+      );
+      //console.log(adjustedOrderWithVendorCodes, '***updatedOrderWithVendorCodes***');
+      setRerenderOrderList(adjustedOrderWithVendorCodes);
+      applyDiscounts(adjustedOrderWithVendorCodes);
     };
 
     const applyDiscounts = (orderList) => {
@@ -1404,11 +1529,16 @@ function OrderFreight() {
       });
     }
 
-    // 3b) Reduce hardware vendor cost by (cardboard cost × cardboard qty). If 48.25.T is present, also remove cardboard from list.
+    // 3b) No hard case: pull cardboard out of pe*5 hardware and keep it as its own line.
+    // A hard case (42.30.T / 48.25.T) replaces cardboard. Drop the cardboard line here.
+    // applyPeHardCaseCardboardDeduction then subtracts $50 per case from the pe product.
     const cardboardIdx = updatedProductsWithQuantity.findIndex(
       (p) => String(p.Vendor_PartNo?.[0] || '').toLowerCase().trim() === 'cardboard_box',
     );
-    if (cardboardIdx !== -1) {
+    const hasHardCase = [...updatedProductsWithQuantity, ...updatedOptions].some(
+      isHardCaseLine,
+    );
+    if (cardboardIdx !== -1 && !hasHardCase) {
       const cardboard = updatedProductsWithQuantity[cardboardIdx];
       const cardboardQty = parseInt(String(cardboard.Quantity?.[0] ?? 0), 10) || 0;
       const cardboardUnitCost = parseFloat(String(cardboard.Vendor_Price?.[0] ?? 0)) || 0;
@@ -1439,13 +1569,10 @@ function OrderFreight() {
           hardware.Vendor_Price = ['0.00'];
         }
       }
-      const hasCase4825T = updatedProductsWithQuantity.some(
-        (p) => String(p.Vendor_PartNo?.[0] || '').trim() === '48.25.T',
-      );
-      if (hasCase4825T) {
-        updatedProductsWithQuantity.splice(cardboardIdx, 1);
-        console.log('48.25.T present: removed cardboard from list');
-      }
+    }
+    if (cardboardIdx !== -1 && hasHardCase) {
+      updatedProductsWithQuantity.splice(cardboardIdx, 1);
+      console.log('Hard case present: removed cardboard from list');
     }
 
     // 4) Now you have ONE array with no duplicates
@@ -1542,7 +1669,10 @@ function OrderFreight() {
       ...optionProductsAfterSplit,
     ];
     // Re-merge to avoid duplicate rows after adding optionProducts back.
-    const modOrderList = mergeDuplicatedProducts(modOrderListRaw);
+    // Then drop included cardboard when a hard case replaced it ($50 per case, pe lines only).
+    const modOrderList = applyPeHardCaseCardboardDeduction(
+      mergeDuplicatedProducts(modOrderListRaw),
+    );
     console.log(modOrderList, 'modOrderList');
     setRerenderOrderList(modOrderList);
 
