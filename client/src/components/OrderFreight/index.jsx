@@ -6,7 +6,7 @@ import styles from './OrderFreight.module.scss';
 import { Button, Modal } from 'react-bootstrap';
 import 'bootstrap/dist/css/bootstrap.min.css';
 // import { ORDER_VALIDATION_SCHEMA } from '../../utils/orderValidationSchema'
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { VENDOR_LIST } from '../../utils/vendorsData';
 import { ALERTS } from '../../utils/alerts';
@@ -15,6 +15,11 @@ import OrderFreightForm from '../OrderFreightForm';
 import AddProductPopUp from '../AddProductPopUp';
 import { OPTION_DATA } from '../../utils/optionsData';
 import ProductSplitPopup from '../SplitProductPopup/SplitProductPopup';
+import {
+  collectGoogleAgeGroupErrors,
+  expandGoogleAgeGroup,
+  formatKitMultiplierError,
+} from '../../utils/parseGoogleAgeGroup';
 
 // Pascale catalog vendor price includes one cardboard per case.
 // A hard case replaces that cardboard, so the pe product vendor price drops by $50 per case.
@@ -150,9 +155,13 @@ function OrderFreight() {
     setShowModifiedOptionsModal(false);
 
   const [orderId, setOrderId] = useState('');
+  const shownProductAlertsRef = useRef({ orderId: '', ids: new Set() });
 
   // Vendor Kits Popup
   const [showVendorKitPopup, setShowVendorKitPopup] = useState(false);
+  const [kitMultiplierErrors, setKitMultiplierErrors] = useState([]);
+  const [showKitMultiplierModal, setShowKitMultiplierModal] = useState(false);
+  const handleCloseKitMultiplierModal = () => setShowKitMultiplierModal(false);
 
   // *** order Detail ***
   const [rerenderOrderList, setRerenderOrderList] = useState([]); // rerender when inserting discount value to our object
@@ -416,6 +425,9 @@ function OrderFreight() {
       try {
         setModifiedOptionsProducts([]);
         setShowModifiedOptionsModal(false);
+        setVendorKitItem([]);
+        setKitMultiplierErrors([]);
+        setShowKitMultiplierModal(false);
 
         const orderResponse = await axios.get(orderUrl);
         const {
@@ -657,9 +669,19 @@ function OrderFreight() {
                 );
 
                 if (matchingAlert) {
-                  alert(
-                    `ID: ${matchingAlert.id}\nNote: ${matchingAlert.note} !!!`,
-                  );
+                  if (shownProductAlertsRef.current.orderId !== orderId) {
+                    shownProductAlertsRef.current = {
+                      orderId,
+                      ids: new Set(),
+                    };
+                  }
+                  const alertKey = String(matchingAlert.id).toLowerCase();
+                  if (!shownProductAlertsRef.current.ids.has(alertKey)) {
+                    shownProductAlertsRef.current.ids.add(alertKey);
+                    alert(
+                      `ID: ${matchingAlert.id}\nNote: ${matchingAlert.note} !!!`,
+                    );
+                  }
                 }
                 // Look up the quantity using the product code
                 //const quantity = productCode ? quantityMap[productCode] || null : null
@@ -706,6 +728,12 @@ function OrderFreight() {
           if (vendorKits.length > 1) {
             // setShowVendorKitPopup(true)
             setVendorKitItem(vendorKits);
+          } else {
+            setVendorKitItem([]);
+          }
+          if (kitMultiplierErrorsFound.length > 0) {
+            setKitMultiplierErrors(kitMultiplierErrorsFound);
+            setShowKitMultiplierModal(true);
           }
 
           const validVendors = await processProductResponses(
@@ -830,6 +858,7 @@ function OrderFreight() {
       );
     };
 
+    const kitMultiplierErrorsFound = [];
     const extractVendorKits = (productResponses) => {
       console.log(productResponses, 'productResponses extractVendorKits');
       let alertShown = false; // Flag to track if the alert has been shown
@@ -869,14 +898,33 @@ function OrderFreight() {
         return Products.flatMap((product) => {
           console.log(product, 'product.Quantity');
           if (Array.isArray(product.Google_Age_Group)) {
-            return product.Google_Age_Group.flatMap((group) => {
-              // Split the group string into its parts
-              return group.split(' // ').map((g) => ({
-                ProductCode: product.ProductCode[0],
+            const productCode = product.ProductCode[0];
+            const parsedGroups = product.Google_Age_Group.map((group) =>
+              expandGoogleAgeGroup(group, { mode: 'strict' }),
+            );
+            const groupErrors = parsedGroups.flatMap((parsed, groupIndex) =>
+              parsed.errors.map((error) => ({
+                productCode,
+                group: product.Google_Age_Group[groupIndex],
+                invalidTokens: [error.token],
+                reason: error.reason,
+              })),
+            );
+            if (groupErrors.length > 0) {
+              kitMultiplierErrorsFound.push(...groupErrors);
+              console.warn(
+                'Invalid kit quantity multiplier; kit will not be split:',
+                groupErrors,
+              );
+              return [];
+            }
+            return parsedGroups.flatMap((parsed) =>
+              parsed.tokens.map((g) => ({
+                ProductCode: productCode,
                 Quantity: product.Quantity ? product.Quantity[0] : null,
                 Google_Age_Group: g,
-              }));
-            });
+              })),
+            );
           }
           return [];
         });
@@ -1202,6 +1250,18 @@ function OrderFreight() {
       return;
     }
 
+    if (kitMultiplierErrors.length > 0) {
+      setShowKitMultiplierModal(true);
+      if (!vendorKitItem || vendorKitItem.length === 0) {
+        console.warn(
+          'Split aborted: invalid kit quantity multipliers',
+          kitMultiplierErrors,
+        );
+        setShowVendorKitPopup(false);
+        return;
+      }
+    }
+
     const ensureQtyArray = (v, fallback = '1') => {
       const raw = Array.isArray(v) ? v[0] : v;
       if (raw == null) return [fallback];
@@ -1280,10 +1340,36 @@ function OrderFreight() {
     // Some vendors return additional decomposition hints in Google_Age_Group on the vendor products themselves
     // (ex: pe7135 has "XV5s // cardboard_box // cardboard_box").
     // Ensure we also fetch vendor products for any discovered tokens so they appear in the split list.
+    const secondLevelKitErrors = [];
+    updatedProducts.forEach((product) => {
+      const groups = product?.Google_Age_Group;
+      const errors = collectGoogleAgeGroupErrors(groups, { mode: 'tolerant' });
+      if (!errors.length) return;
+      errors.forEach((error) => {
+        secondLevelKitErrors.push({
+          productCode: product?.ProductCode?.[0],
+          group: (Array.isArray(groups) ? groups : [groups]).find((grp) =>
+            String(grp || '').includes(error.token),
+          ),
+          invalidTokens: [error.token],
+          reason: error.reason,
+        });
+      });
+    });
+    if (secondLevelKitErrors.length > 0) {
+      console.warn(
+        'Split aborted: invalid second-level kit quantity multipliers',
+        secondLevelKitErrors,
+      );
+      setKitMultiplierErrors((prev) => [...prev, ...secondLevelKitErrors]);
+      setShowKitMultiplierModal(true);
+      setShowVendorKitPopup(false);
+      return;
+    }
+
     const splitGroupTokens = (grp) =>
-      String(grp || '')
-        .split(/\s*\/\/\s*/g) // tolerate inconsistent spacing around //
-        .map(normalizeToken)
+      expandGoogleAgeGroup(grp, { mode: 'tolerant' })
+        .tokens.map(normalizeToken)
         .filter(Boolean);
     const alreadyRequested = new Set(
       combinedOptionsAndKits
@@ -1663,7 +1749,33 @@ function OrderFreight() {
       return true;
     });
 
+    const invalidKitParentCodes = new Set(
+      kitMultiplierErrors
+        .map((error) => String(error?.productCode || '').trim().toLowerCase())
+        .filter(Boolean),
+    );
+    const splitLineCodes = new Set(
+      [
+        ...normalizedUpdatedProductsDeduped,
+        ...updatedOrderList.flat(Infinity),
+        ...optionProductsAfterSplit,
+      ]
+        .map(productCodeKey)
+        .filter(Boolean),
+    );
+    const unsplitInvalidKitParents = (rerenderOrderList || []).filter((item) => {
+      const code = productCodeKey(item);
+      const original = String(item?.OriginalProductCode?.[0] || '')
+        .trim()
+        .toLowerCase();
+      const isInvalidParent =
+        (code && invalidKitParentCodes.has(code)) ||
+        (original && invalidKitParentCodes.has(original));
+      return isInvalidParent && code && !splitLineCodes.has(code);
+    });
+
     const modOrderListRaw = [
+      ...unsplitInvalidKitParents,
       ...normalizedUpdatedProductsDeduped,
       ...updatedOrderList.flat(Infinity),
       ...optionProductsAfterSplit,
@@ -1709,7 +1821,12 @@ function OrderFreight() {
         setOrderComments={orderComments}
         handleFormValuesChange={handleFormValuesChange}
         orderClientAddress={orderClientAddress}
-        setShowVendorKitPopup={setShowVendorKitPopup}
+        setShowVendorKitPopup={(show) => {
+          if (show && kitMultiplierErrors.length > 0) {
+            setShowKitMultiplierModal(true);
+          }
+          setShowVendorKitPopup(show);
+        }}
       />
 
       {/* Vendor Kits Popup */}
@@ -1726,6 +1843,39 @@ function OrderFreight() {
           </Button>
           <Button variant="primary" onClick={handleConfirmSplit}>
             Confirm
+          </Button>
+        </Modal.Footer>
+      </Modal>
+
+      <Modal
+        show={showKitMultiplierModal}
+        onHide={handleCloseKitMultiplierModal}
+        dialogClassName={`${styles.modalBottom} ${styles.modalWarning}`}
+      >
+        <Modal.Header closeButton className={styles.modalHeader}>
+          <Modal.Title className={styles.modalTitle}>
+            Invalid Kit Quantity Multiplier
+          </Modal.Title>
+        </Modal.Header>
+        <Modal.Body className={styles.modalBody}>
+          <p>
+            One or more kits have an invalid Google_Age_Group quantity
+            multiplier. Those kits were not split, so their original order lines
+            stay unchanged. Use CODE:N where N is a whole number from 1 to 99.
+          </p>
+          {kitMultiplierErrors.map((error, index) => (
+            <p key={`${error.productCode}-${error.invalidTokens?.[0]}-${index}`}>
+              {formatKitMultiplierError(error)}
+              {error.reason ? ` ${error.reason}` : ''}
+            </p>
+          ))}
+        </Modal.Body>
+        <Modal.Footer className={styles.modalFooter}>
+          <Button
+            variant="secondary"
+            onClick={handleCloseKitMultiplierModal}
+          >
+            Close
           </Button>
         </Modal.Footer>
       </Modal>
